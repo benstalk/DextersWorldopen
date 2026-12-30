@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dexter's World</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#00573a">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;background:#00573a;color:#fff;font:17px/1.45 "Helvetica Neue",Arial,sans-serif}
+form{width:min(100%,340px);display:grid;gap:14px}
+h1{margin:0 0 6px;padding:10px 18px 8px;border:3px solid #fff;border-radius:10px;font-size:28px;font-weight:800;text-align:center}
+label{font-weight:600}
+input[type=password],input[type=text]{width:100%;min-height:52px;padding:0 14px;border:0;border-radius:8px;font:inherit;background:#fff;color:#1c2521}
+.keep{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:400}.keep input{width:22px;height:22px;accent-color:#0e7687}
+button{min-height:52px;border:0;border-radius:8px;background:#fff;color:#00573a;font:inherit;font-weight:700;cursor:pointer}button:disabled{opacity:.6}
+:focus-visible{outline:3px solid #ffd54a;outline-offset:2px}
+#note{margin:0;min-height:1.45em}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<form id="f" hidden>
+  <h1>Dexter's World</h1>
+  <label for="w">Password</label>
+  <input id="w" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+  <label class="keep"><input id="show" type="checkbox"> Show what I type</label>
+  <label class="keep"><input id="keep" type="checkbox" checked> Remember on this phone</label>
+  <button id="go">Open</button>
+  <p id="note" role="status"></p>
+</form>
+<script type="module">
+const $ = (i) => document.getElementById(i), tidy = (s) => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+// the key is kept in the browser's own store and cannot be read back out of it
+const store = (how, fn) => new Promise((ok, no) => { const r = indexedDB.open('dexter', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onerror = () => no(r.error); r.onsuccess = () => { const q = fn(r.result.transaction('k', how).objectStore('k')); q.onsuccess = () => { ok(q.result); r.result.close(); }; q.onerror = () => no(q.error); }; });
+const game = fetch('./game.bin').then((r) => { if (!r.ok) throw new Error('missing'); return r.arrayBuffer(); }).then((b) => new Uint8Array(b)); game.catch(() => {});
+async function open(key) {
+  const b = await game, plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(24, 36) }, key, b.subarray(36)), html = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  document.open(); document.write(html); document.close();
+}
+async function keyOf(word) { const b = await game, base = await crypto.subtle.importKey('raw', new TextEncoder().encode(tidy(word)), 'PBKDF2', false, ['deriveKey']); return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b.subarray(8, 24), iterations: new DataView(b.buffer).getUint32(4) }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']); }
+navigator.serviceWorker?.register('./sw.js').catch(() => {});
+let known = null; try { known = await store('readonly', (s) => s.get('key')); } catch { /* private window: ask every time */ }
+if (known) { try { await open(known); } catch { known = null; } }
+if (!known) {
+  $('f').hidden = false; $('w').focus(); $('show').onchange = () => { $('w').type = $('show').checked ? 'text' : 'password'; };
+  $('f').onsubmit = async (e) => {
+    e.preventDefault(); $('go').disabled = true; $('note').textContent = 'Opening…';
+    try { await game; } catch { $('note').textContent = 'The game could not be loaded. Check your connection, then reload the page.'; $('go').disabled = false; return; }
+    try { const key = await keyOf($('w').value), keep = $('keep').checked; try { if (keep) await store('readwrite', (s) => s.put(key, 'key')); } catch { /* fine without it */ } await open(key); }
+    catch { try { await store('readwrite', (s) => s.delete('key')); } catch { /* nothing kept */ } $('note').textContent = 'That is not the password. Try again.'; $('go').disabled = false; $('w').select(); }
+  };
+}
+</script>
+</body>
+</html>
